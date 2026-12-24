@@ -1,0 +1,38 @@
+name: Build patched MPC-HC (x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ develop ]
+    paths:
+      - "patches/**"
+      - "src/mpc-hc/**"
+      - ".github/workflows/build-patched.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Apply patch (optional)
+        shell: pwsh
+        run: |
+          if (Test-Path "patches/screenshot-same-dir.patch") {
+            git apply --whitespace=nowarn patches/screenshot-same-dir.patch
+          }
+
+      - name: Build x64 Main Release
+        shell: cmd
+        run: call build.bat Build x64 Main Release
+
+      - name: Upload built binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpc-hc-x64-patched
+          path: bin/mpc-hc_x64/mpc-hc64.exe
+          if-no-files-found: error

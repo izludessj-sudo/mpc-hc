@@ -5,7 +5,7 @@ on:
   push:
     branches: [ develop ]
     paths:
-      - "patches/**"
+      - "scripts/**"
       - "src/mpc-hc/**"
       - ".github/workflows/build-patched.yml"
 
@@ -19,16 +19,23 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Apply patch (optional)
+      - name: Apply snapshot folder patch
         shell: pwsh
         run: |
-          if (Test-Path "patches/screenshot-same-dir.patch") {
-            git apply --whitespace=nowarn patches/screenshot-same-dir.patch
+          if (Test-Path "scripts/patch_snapshot.py") {
+            python scripts/patch_snapshot.py
           }
 
-      - name: Build x64 Main Release
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Generate version header
         shell: cmd
-        run: call build.bat Build x64 Main Release
+        run: call update_version.bat
+
+      - name: Build x64 Release
+        shell: cmd
+        run: msbuild mpc-hc.sln /m /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=10.0
 
       - name: Upload built binary
         uses: actions/upload-artifact@v4

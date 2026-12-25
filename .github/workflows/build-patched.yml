@@ -1,99 +1,57 @@
-name: Build MPC-HC (Save Next to Video)
+name: Build custom mpc-hc64.exe
 
 on:
   push:
     branches:
-      - patch/save-next-to-video
+      - develop
   workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: windows-2022
+  build-x64:
+    runs-on: windows-latest
+
     steps:
-      - name: Checkout repository
+      - name: Checkout fork
         uses: actions/checkout@v4
         with:
-          ref: patch/save-next-to-video
-          fetch-depth: 0
           submodules: recursive
 
-      - name: Install NASM
+      - name: Patch MainFrm.cpp for media directory screenshots
         shell: pwsh
         run: |
-          choco install nasm -y --no-progress
-          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $file = "src/mpc-hc/MainFrm.cpp"
+          $text = [System.IO.File]::ReadAllText($file)
+          if ($text -notmatch "GetMediaOrSnapshotDir") {
+            $helper = @'
+          static CString GetMediaOrSnapshotDir(const CString& curFile, const CString& fallback)
+          {
+              if (!curFile.IsEmpty() && curFile.Find(_T("://")) == -1) {
+                  int sep = std::max(curFile.ReverseFind(_T('\\')),
+                                     curFile.ReverseFind(_T('/')));
+                  if (sep > 0) {
+                      CString mediaDir = curFile.Left(sep);
+                      if (PathIsDirectory(mediaDir)) {
+                          return mediaDir;
+                      }
+                  }
+              }
+              return fallback;
+          }
 
-      - name: Set up MSBuild
+          void CMainFrame::SaveImage(
+          '@
+            $text = [regex]::Replace($text, '(?m)^void CMainFrame::SaveImage\(', $helper, 1)
+            $text = [regex]::Replace($text, '(\b[\w->\.]*strSnapShotPath)\b(?!\s*=[^=])', 'GetMediaOrSnapshotDir(m_fnCurFile, $1)')
+            [System.IO.File]::WriteAllText($file, $text)
+          }
+
+      - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Patch Snapshot.cpp read sites
-        shell: pwsh
-        run: |
-          @'
-          import re
-          from pathlib import Path
+      - name: Stamp version header
+        shell: cmd
+        run: call update_version.bat
 
-          mf = Path("src/mpc-hc/MainFrm.h").read_text("utf-8-sig")
-          p = Path("src/mpc-hc/Snapshot.cpp")
-          src = p.read_text("utf-8-sig")
-
-          m_fn = re.search(r"CString\s+(Get\w*File\w*Name)\s*\(\s*\)", mf)
-          m_mem = re.search(r"\b(m_str\w*File\w*)\b", mf)
-          if m_fn:
-              expr = f"pMainFrame->{m_fn.group(1)}()"
-          elif m_mem:
-              expr = f"pMainFrame->{m_mem.group(1)}"
-          else:
-              raise SystemExit("Could not locate active filename getter or member in MainFrm.h")
-
-          helper = f"""
-          static CString GetSnapshotDirOrFallback(CMainFrame* pMainFrame, const CString& fallback) {{
-              if (pMainFrame) {{
-                  CString f = {expr};
-                  if (!f.IsEmpty() && f.Find(L"://") < 0) {{
-                      int s = (std::max)(f.ReverseFind(L'\\\\'), f.ReverseFind(L'/'));
-                      if (s > 0) {{
-                          CString d = f.Left(s);
-                          if (d.GetLength() == 2 && d[1] == L':') {{
-                              d += L'\\\\';
-                          }}
-                          DWORD a = GetFileAttributesW(d);
-                          if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {{
-                              return d;
-                          }}
-                      }}
-                  }}
-              }}
-              return fallback;
-          }}
-          """
-
-          lines = src.splitlines(True)
-          targets = (1074, 1075, 1134, 1147, 1205, 1206)
-          for n in targets:
-              if n > len(lines) or "s.strSnapshotPath" not in lines[n - 1]:
-                  raise SystemExit(f"Unexpected content at line {n}: {lines[n - 1] if n <= len(lines) else 'EOF'!r}")
-              lines[n - 1] = lines[n - 1].replace(
-                  "s.strSnapshotPath",
-                  "GetSnapshotDirOrFallback(AfxGetMainFrame(), s.strSnapshotPath)",
-              )
-
-          insert_at = max((k + 1 for k, x in enumerate(lines) if x.lstrip().startswith("#include")), default=0)
-          lines.insert(insert_at, helper + "\n")
-          p.write_text("".join(lines), "utf-8-sig")
-          print(f"Patched {len(targets)} sites using {expr}")
-          '@ | python -
-
-      - name: Cache compiled static libraries
-        uses: actions/cache@v4
-        with:
-          path: |
-            bin/lib/Release_x64
-            bin/obj/Release_x64
-          key: mpc-hc-libs-x64-${{ hashFiles('src/**/*.vcxproj', '.gitmodules') }}
-          restore-keys: |
-            mpc-hc-libs-x64-
-            
       - name: Build mpc-hc (Release | x64)
         shell: cmd
         run: |
@@ -101,10 +59,10 @@ jobs:
           msbuild src\thirdparty\fribidi\libfribidi.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
           msbuild src\thirdparty\harfbuzz\libharfbuzz.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
           msbuild src\mpc-hc\mpc-hc.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
-          
+
       - name: Upload mpc-hc64.exe artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mpc-hc64-save-next-to-video
-          path: bin/**/mpc-hc64.exe
+          name: mpc-hc64-release
+          path: bin/mpc-hc_x64/mpc-hc64.exe
           if-no-files-found: error

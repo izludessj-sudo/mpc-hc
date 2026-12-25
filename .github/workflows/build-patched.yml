@@ -22,19 +22,11 @@ jobs:
           choco install nasm -y --no-progress
           echo C:\Program Files\NASM>>"%GITHUB_PATH%"
 
-      - name: Patch snapshot path to use active media directory
+      - name: Patch Snapshot.cpp to use active media directory
         shell: pwsh
         run: |
-          $files = Get-ChildItem -Path "src/mpc-hc" -Filter "*.cpp" -File
-          $hits = Select-String -Path $files.FullName -Pattern "SnapShotPath"
-          if (-not $hits) {
-            throw "No SnapShotPath references found in src/mpc-hc/*.cpp"
-          }
-          Write-Host "Matched SnapShotPath lines:"
-          $hits | ForEach-Object { Write-Host "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
-
-          $mainFrm = "src/mpc-hc/MainFrm.cpp"
-          $text = [System.IO.File]::ReadAllText($mainFrm)
+          $file = "src/mpc-hc/Snapshot.cpp"
+          $text = [System.IO.File]::ReadAllText($file)
           $helper = @'
           static CString MpcCustomMediaOrSnapshotDir(const CString& curFile, const CString& fallback)
           {
@@ -43,7 +35,7 @@ jobs:
                                      curFile.ReverseFind(_T('/')));
                   if (sep > 0) {
                       CString mediaDir = curFile.Left(sep);
-                      if (PathIsDirectory(mediaDir)) {
+                      if (PathUtils::IsDir(mediaDir)) {
                           return mediaDir;
                       }
                   }
@@ -51,26 +43,29 @@ jobs:
               return fallback;
           }
           '@
-          $sigPattern = '(?m)^([A-Za-z0-9_:*&\s]+?\bCMainFrame::SaveImage\s*\()'
-          $newText = [regex]::Replace($text, $sigPattern, "$helper`r`n`r`n`$1", 1)
-          if ($newText -eq $text) {
-            throw "Failed to locate CMainFrame::SaveImage definition in MainFrm.cpp"
+          $includes = [regex]::Matches($text, '(?m)^#include[^\r\n]*\r?\n')
+          if ($includes.Count -eq 0) {
+            throw "No #include lines found in $file"
           }
+          $lastInc = $includes[$includes.Count - 1]
+          $insertAt = $lastInc.Index + $lastInc.Length
+          $text = $text.Insert($insertAt, "`r`n$helper`r`n")
+
           $count = 0
-          $newText = [regex]::Replace(
-            $newText,
-            '(\b[\w->\.]*SnapShotPath)\b(?!\s*=[^=])',
+          $text = [regex]::Replace(
+            $text,
+            '\bs\.strSnapshotPath\b(?!\s*=[^=])',
             {
               param($m)
               $script:count++
-              "MpcCustomMediaOrSnapshotDir(m_fnCurFile, $($m.Groups[1].Value))"
+              'MpcCustomMediaOrSnapshotDir(m_fnCurFile, s.strSnapshotPath)'
             }
           )
-          Write-Host "Replaced $count SnapShotPath read(s) in MainFrm.cpp"
+          Write-Host "Replaced $count s.strSnapshotPath read(s) in $file"
           if ($count -eq 0) {
-            throw "Replaced 0 SnapShotPath reads in MainFrm.cpp; check printed matches above."
+            throw "Replaced 0 s.strSnapshotPath reads in $file"
           }
-          [System.IO.File]::WriteAllText($mainFrm, $newText)
+          [System.IO.File]::WriteAllText($file, $text)
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2

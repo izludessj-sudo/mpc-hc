@@ -19,68 +19,14 @@ jobs:
 
       - name: Install NASM
         shell: pwsh
-        run: |
-          choco install nasm -y --no-progress
-          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: choco install nasm -y --no-progress; "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v2
 
       - name: Patch Snapshot.cpp read sites
         shell: pwsh
-        run: |
-          $script = @'
-          from pathlib import Path
-
-          path = Path("src/mpc-hc/Snapshot.cpp")
-          lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
-
-          helper = (
-              "static CString GetSnapshotDirOrFallback(CMainFrame* pMainFrame, const CString& fallback) {\n"
-              "    if (pMainFrame) {\n"
-              "        CString filePath = pMainFrame->GetCurFileName();\n"
-              "        if (!filePath.IsEmpty() && filePath.Find(L\"://\") < 0) {\n"
-              "            int slash = filePath.ReverseFind(L'\\\\');\n"
-              "            int fwd = filePath.ReverseFind(L'/');\n"
-              "            if (fwd > slash) {\n"
-              "                slash = fwd;\n"
-              "            }\n"
-              "            if (slash > 0) {\n"
-              "                CString dir = filePath.Left(slash);\n"
-              "                DWORD attrs = GetFileAttributesW(dir);\n"
-              "                if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) {\n"
-              "                    return dir;\n"
-              "                }\n"
-              "            }\n"
-              "        }\n"
-              "    }\n"
-              "    return fallback;\n"
-              "}\n\n"
-          )
-
-          target_lines = {1074, 1075, 1134, 1147, 1205, 1206}
-          skip_lines = {1122, 1252}
-
-          for idx in sorted(target_lines):
-              line_no = idx - 1
-              if idx in skip_lines:
-                  continue
-              if "s.strSnapshotPath" not in lines[line_no]:
-                  raise SystemExit(f"Expected s.strSnapshotPath on line {idx}, got: {lines[line_no]!r}")
-              lines[line_no] = lines[line_no].replace(
-                  "s.strSnapshotPath",
-                  "GetSnapshotDirOrFallback(m_pMainFrame, s.strSnapshotPath)",
-              )
-
-          insert_at = 0
-          for i, line in enumerate(lines):
-              if line.lstrip().startswith("#include"):
-                  insert_at = i + 1
-          lines.insert(insert_at, "\n" + helper)
-
-          path.write_text("".join(lines), encoding="utf-8-sig")
-          '@
-          $script | python -
+        run: python -c "import re; from pathlib import Path; sh=Path('src/mpc-hc/Snapshot.h').read_text('utf-8-sig'); mf=Path('src/mpc-hc/MainFrm.h').read_text('utf-8-sig'); p=Path('src/mpc-hc/Snapshot.cpp'); src=p.read_text('utf-8-sig'); pm=(re.search(r'CMainFrame\s*\*\s*(\w+)', sh) or re.search(r'CMainFrame\s*\*\s*(\w+)', src)); ptr=pm.group(1) if pm else 'AfxGetMainFrame()'; expr=(f'pMainFrame->{re.search(r\"CString\\s+(Get\\w*File\\w*Name)\\s*\\(\\s*\\)\", mf).group(1)}()' if re.search(r'CString\s+(Get\w*File\w*Name)\s*\(\s*\)', mf) else f'pMainFrame->{re.search(r\"\\b(m_str\\w*File\\w*)\\b\", mf).group(1)}'); L=src.splitlines(True); h=f'static CString GetSnapshotDirOrFallback(CMainFrame* pMainFrame, const CString& fallback) {{\n if (pMainFrame) {{\n  CString f = {expr};\n  if (!f.IsEmpty() && f.Find(L\"://\") < 0) {{\n   int s = max(f.ReverseFind(L\'\\\\\'), f.ReverseFind(L\'/\'));\n   if (s > 0) {{\n    CString d = f.Left(s);\n    DWORD a = GetFileAttributesW(d);\n    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return d;\n   }}\n  }}\n }}\n return fallback;\n}}\n\n'; T=(1074,1075,1134,1147,1205,1206); [(_ for _ in ()).throw(SystemExit(f'Line {n}: {L[n-1]!r}')) if 's.strSnapshotPath' not in L[n-1] else L.__setitem__(n-1, L[n-1].replace('s.strSnapshotPath', f'GetSnapshotDirOrFallback({ptr}, s.strSnapshotPath)')) for n in T]; i=max((k+1 for k,x in enumerate(L) if x.lstrip().startswith('#include')), default=0); L.insert(i, '\n'+h); p.write_text(''.join(L), 'utf-8-sig')"
 
       - name: Cache compiled static libraries
         uses: actions/cache@v4

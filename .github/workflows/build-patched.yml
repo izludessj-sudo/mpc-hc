@@ -22,14 +22,21 @@ jobs:
           choco install nasm -y --no-progress
           echo C:\Program Files\NASM>>"%GITHUB_PATH%"
 
-      - name: Patch MainFrm.cpp for media directory screenshots
+      - name: Patch snapshot path to use active media directory
         shell: pwsh
         run: |
-          $file = "src/mpc-hc/MainFrm.cpp"
-          $text = [System.IO.File]::ReadAllText($file)
-          if ($text -notmatch "GetMediaOrSnapshotDir") {
-            $helper = @'
-          static CString GetMediaOrSnapshotDir(const CString& curFile, const CString& fallback)
+          $files = Get-ChildItem -Path "src/mpc-hc" -Filter "*.cpp" -File
+          $hits = Select-String -Path $files.FullName -Pattern "SnapShotPath"
+          if (-not $hits) {
+            throw "No SnapShotPath references found in src/mpc-hc/*.cpp"
+          }
+          Write-Host "Matched SnapShotPath lines:"
+          $hits | ForEach-Object { Write-Host "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
+
+          $mainFrm = "src/mpc-hc/MainFrm.cpp"
+          $text = [System.IO.File]::ReadAllText($mainFrm)
+          $helper = @'
+          static CString MpcCustomMediaOrSnapshotDir(const CString& curFile, const CString& fallback)
           {
               if (!curFile.IsEmpty() && curFile.Find(_T("://")) == -1) {
                   int sep = std::max(curFile.ReverseFind(_T('\\')),
@@ -43,13 +50,27 @@ jobs:
               }
               return fallback;
           }
-
-          void CMainFrame::SaveImage(
           '@
-            $text = [regex]::Replace($text, '(?m)^void CMainFrame::SaveImage\(', $helper, 1)
-            $text = [regex]::Replace($text, '(\b[\w->\.]*strSnapShotPath)\b(?!\s*=[^=])', 'GetMediaOrSnapshotDir(m_fnCurFile, $1)')
-            [System.IO.File]::WriteAllText($file, $text)
+          $sigPattern = '(?m)^([A-Za-z0-9_:*&\s]+?\bCMainFrame::SaveImage\s*\()'
+          $newText = [regex]::Replace($text, $sigPattern, "$helper`r`n`r`n`$1", 1)
+          if ($newText -eq $text) {
+            throw "Failed to locate CMainFrame::SaveImage definition in MainFrm.cpp"
           }
+          $count = 0
+          $newText = [regex]::Replace(
+            $newText,
+            '(\b[\w->\.]*SnapShotPath)\b(?!\s*=[^=])',
+            {
+              param($m)
+              $script:count++
+              "MpcCustomMediaOrSnapshotDir(m_fnCurFile, $($m.Groups[1].Value))"
+            }
+          )
+          Write-Host "Replaced $count SnapShotPath read(s) in MainFrm.cpp"
+          if ($count -eq 0) {
+            throw "Replaced 0 SnapShotPath reads in MainFrm.cpp; check printed matches above."
+          }
+          [System.IO.File]::WriteAllText($mainFrm, $newText)
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2

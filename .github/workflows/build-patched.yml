@@ -96,14 +96,12 @@ jobs:
             
       - name: Build mpc-hc (Release | x64)
         shell: cmd
-        run: >
-          msbuild src\mpc-hc\mpc-hc.vcxproj
-          /t:Build
-          /p:Configuration=Release
-          /p:Platform=x64
-          /p:SolutionDir="%CD%\\"
-          /m /nologo /v:minimal /clp:ErrorsOnly;Summary
-
+        run: |
+          msbuild src\thirdparty\freetype2\freetype2.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
+          msbuild src\thirdparty\fribidi\libfribidi.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
+          msbuild src\thirdparty\harfbuzz\libharfbuzz.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
+          msbuild src\mpc-hc\mpc-hc.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary || exit /b 1
+          
       - name: Upload mpc-hc64.exe artifact
         uses: actions/upload-artifact@v4
         with:

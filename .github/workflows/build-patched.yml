@@ -29,7 +29,7 @@ jobs:
       - name: Patch Snapshot.cpp read sites
         shell: pwsh
         run: |
-          @'
+          $script = @'
           from pathlib import Path
 
           path = Path("src/mpc-hc/Snapshot.cpp")
@@ -79,7 +79,8 @@ jobs:
           lines.insert(insert_at, "\n" + helper)
 
           path.write_text("".join(lines), encoding="utf-8-sig")
-          '@ | python -
+          '@
+          $script | python -
 
       - name: Cache compiled static libraries
         uses: actions/cache@v4

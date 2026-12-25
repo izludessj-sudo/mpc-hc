@@ -1,8 +1,4 @@
-name: Install NASM
-        shell: pwsh
-        run: |
-          choco install nasm -y --no-progress
-          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
 
 name: Build MPC-HC (x64)
 

@@ -1,4 +1,4 @@
-name: Build MPC-HC (x64)
+name: Inspect MPC-HC snapshot and SDK setup
 
 on:
   workflow_dispatch:
@@ -7,78 +7,24 @@ on:
       - patch/save-next-to-video
 
 jobs:
-  build:
+  inspect:
     runs-on: windows-latest
-
     steps:
-      - name: Checkout fork
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Patch snapshot folder to active video directory
+      - name: Print snapshot files and winsdk check
         shell: pwsh
         run: |
-          $files = Get-ChildItem -Path src/mpc-hc -Filter *.cpp |
-            Where-Object { Select-String -Path $_.FullName -Pattern 'strSnapshotPath' -Quiet }
+          Write-Host "=== m_snapshot declaration ==="
+          Select-String -Path src/mpc-hc/*.h,src/mpc-hc/*.cpp -Pattern 'm_snapshot' | Select-Object -First 15
 
-          foreach ($f in $files) {
-            Write-Host "Inspecting $($f.FullName)"
-            Select-String -Path $f.FullName -Pattern 'strSnapshotPath' -Context 2,2
+          Write-Host "=== strSnapshotPath references ==="
+          Select-String -Path src/mpc-hc/*.h,src/mpc-hc/*.cpp -Pattern 'strSnapshotPath' -Context 3,3
+
+          Write-Host "=== winsdk.bat ==="
+          Get-ChildItem -Recurse -Filter 'winsdk.bat' | ForEach-Object {
+            Write-Host "--- $($_.FullName) ---"
+            Get-Content $_.FullName
           }
-
-          $target = $files | Where-Object { $_.Name -ne 'PPageMiscellaneous.cpp' -and $_.Name -ne 'AppSettings.cpp' } | Select-Object -First 1
-          if (-not $target) {
-            throw "Could not find snapshot implementation .cpp referencing strSnapshotPath"
-          }
-
-          $code = Get-Content -Path $target.FullName -Raw
-          $helper = @"
-          static CString GetMpcSnapshotDirOrFallback(const CString& mediaPath, const CString& fallbackDir)
-          {
-              if (mediaPath.IsEmpty() || mediaPath.Find(L"://") != -1) {
-                  return fallbackDir;
-              }
-              int slash = mediaPath.ReverseFind(L'\\');
-              if (slash <= 0) {
-                  return fallbackDir;
-              }
-              CString out = mediaPath.Left(slash);
-              if (out.GetLength() == 2 && out[1] == L':') {
-                  out += L'\\';
-              }
-              DWORD attrs = GetFileAttributesW(out);
-              if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-                  return fallbackDir;
-              }
-              return out;
-          }
-          "@
-
-          $pattern = '(?<!\.)\b([A-Za-z_]\w*\.strSnapshotPath)\b(?!\s*=[^=])'
-          if ($code -notmatch $pattern) {
-            throw "No read of strSnapshotPath found in $($target.Name); check the printed context lines above."
-          }
-
-          $patched = $code -replace '#pragma once\r?\n', "`$0`r`n$helper`r`n"
-          if ($patched -eq $code) {
-            $firstInclude = [regex]::Match($code, '(?m)^#include\s+[<"].+[>"]\r?$')
-            $pos = $firstInclude.Index + $firstInclude.Length
-            $patched = $code.Insert($pos, "`r`n`r`n$helper`r`n")
-          }
-
-          $mediaExpr = 'AfxGetMainFrame() ? AfxGetMainFrame()->GetCurFileName() : CString()'
-          $patched = [regex]::Replace($patched, $pattern, "GetMpcSnapshotDirOrFallback($mediaExpr, `$1)")
-          Set-Content -Path $target.FullName -Value $patched -NoNewline
-
-      - name: Build mpc-hc64.exe (Lite)
-        shell: cmd
-        run: |
-          call build.bat Build x64 Main Release Lite Silent Nocolors
-
-      - name: Upload mpc-hc64.exe
-        uses: actions/upload-artifact@v4
-        with:
-          name: mpc-hc64-patched
-          path: bin/**/mpc-hc64.exe
-          if-no-files-found: error

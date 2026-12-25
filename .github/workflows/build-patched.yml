@@ -51,3 +51,4 @@ jobs:
           name: mpc-hc64-save-next-to-video
           path: bin/**/mpc-hc64.exe
           if-no-files-found: error
+          

@@ -1,4 +1,4 @@
-name: Inspect MPC-HC snapshot and SDK setup
+name: Build MPC-HC (x64)
 
 on:
   workflow_dispatch:
@@ -7,24 +7,147 @@ on:
       - patch/save-next-to-video
 
 jobs:
-  inspect:
+  build:
     runs-on: windows-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout fork
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Print snapshot files and winsdk check
+      - name: Patch src/mpc-hc/Snapshot.cpp
         shell: pwsh
         run: |
-          Write-Host "=== m_snapshot declaration ==="
-          Select-String -Path src/mpc-hc/*.h,src/mpc-hc/*.cpp -Pattern 'm_snapshot' | Select-Object -First 15
+          $path = 'src/mpc-hc/Snapshot.cpp'
+          $code = Get-Content -Path $path -Raw
 
-          Write-Host "=== strSnapshotPath references ==="
-          Select-String -Path src/mpc-hc/*.h,src/mpc-hc/*.cpp -Pattern 'strSnapshotPath' -Context 3,3
-
-          Write-Host "=== winsdk.bat ==="
-          Get-ChildItem -Recurse -Filter 'winsdk.bat' | ForEach-Object {
-            Write-Host "--- $($_.FullName) ---"
-            Get-Content $_.FullName
+          # Extract the exact media-path expression already used inside MakeSnapshotFileName
+          $fnMatch = [regex]::Match($code, 'CSnapshot::MakeSnapshotFileName\s*\([^)]*\)\s*\{(?<body>[\s\S]*?)^\}', 'Multiline')
+          if (-not $fnMatch.Success) {
+            throw "Could not locate CSnapshot::MakeSnapshotFileName body"
           }
+          $body = $fnMatch.Groups['body'].Value
+          Write-Host "=== MakeSnapshotFileName body ==="
+          Write-Host $body
+
+          # Replace the three read sites of s.strSnapshotPath with a local `snapshotDir` variable
+          # derived from the active media path when it points to an existing local directory.
+          $oldSave = @'
+              CLongPath psrc;
+              if (!s.strSnapshotPath.IsEmpty() && PathUtils::IsDir(s.strSnapshotPath)) {
+                  psrc.Combine(s.strSnapshotPath.GetString(), MakeSnapshotFileName(FALSE));
+              } else {
+                  psrc = CLongPath(MakeSnapshotFileName(FALSE));        
+              }
+          '@.TrimEnd()
+
+          $newSave = @'
+              CString snapshotDir = GetActiveMediaSnapshotDir(m_frame, s.strSnapshotPath);
+              CLongPath psrc;
+              if (!snapshotDir.IsEmpty() && PathUtils::IsDir(snapshotDir)) {
+                  psrc.Combine(snapshotDir.GetString(), MakeSnapshotFileName(FALSE));
+              } else {
+                  psrc = CLongPath(MakeSnapshotFileName(FALSE));
+              }
+          '@.TrimEnd()
+
+          $oldAuto = @'
+              // If path doesn't exist, Save Image instead
+              if (!PathUtils::IsDir(s.strSnapshotPath)) {
+                  OnFileSaveImage();
+                  return;
+              }
+          '@.TrimEnd()
+
+          $newAuto = @'
+              CString snapshotDir = GetActiveMediaSnapshotDir(m_frame, s.strSnapshotPath);
+              // If path doesn't exist, Save Image instead
+              if (!PathUtils::IsDir(snapshotDir)) {
+                  OnFileSaveImage();
+                  return;
+              }
+          '@.TrimEnd()
+
+          $oldAutoFmt = '    fn.Format(_T("%s\\%s"), s.strSnapshotPath.GetString(), MakeSnapshotFileName(FALSE).GetString());'
+          $newAutoFmt = '    fn.Format(_T("%s\\%s"), snapshotDir.GetString(), MakeSnapshotFileName(FALSE).GetString());'
+
+          $oldThumb = @'
+              CLongPath psrc(s.strSnapshotPath);
+              psrc.Combine(s.strSnapshotPath, MakeSnapshotFileName(TRUE));
+          '@.TrimEnd()
+
+          $newThumb = @'
+              CString snapshotDir = GetActiveMediaSnapshotDir(m_frame, s.strSnapshotPath);
+              CLongPath psrc(snapshotDir);
+              psrc.Combine(snapshotDir, MakeSnapshotFileName(TRUE));
+          '@.TrimEnd()
+
+          # Pick the media path expression directly from MakeSnapshotFileName
+          $mediaExprMatch = [regex]::Match($body, 'm_frame\.[A-Za-z0-9_.\->()]*(?:FileName|Path|Playlist|Graph)[A-Za-z0-9_.\->()]*')
+          if (-not $mediaExprMatch.Success) {
+            throw "Could not auto-detect media path expression in MakeSnapshotFileName (see body printed above)"
+          }
+          $mediaExpr = $mediaExprMatch.Value
+          Write-Host "Detected media expression: $mediaExpr"
+
+          $helper = @"
+          static CString GetActiveMediaSnapshotDir(CMainFrame& m_frame, const CString& fallbackDir)
+          {
+              CString mediaPath($mediaExpr);
+              if (mediaPath.IsEmpty() || mediaPath.Find(L"://") != -1) {
+                  return fallbackDir;
+              }
+              int slash = mediaPath.ReverseFind(L'\\');
+              if (slash <= 0) {
+                  return fallbackDir;
+              }
+              CString dir = mediaPath.Left(slash);
+              if (dir.GetLength() == 2 && dir[1] == L':') {
+                  dir += L'\\';
+              }
+              return PathUtils::IsDir(dir) ? dir : fallbackDir;
+          }
+          "@
+
+          foreach ($pair in @(
+            @($oldSave, $newSave),
+            @($oldAuto, $newAuto),
+            @($oldAutoFmt, $newAutoFmt),
+            @($oldThumb, $newThumb)
+          )) {
+            $normCode = $code -replace "`r`n", "`n"
+            $normOld  = $pair[0] -replace "`r`n", "`n"
+            $normNew  = $pair[1] -replace "`r`n", "`n"
+            if (-not $normCode.Contains($normOld)) {
+              throw "Expected block not found in Snapshot.cpp:`n$normOld"
+            }
+            $code = $normCode.Replace($normOld, $normNew)
+          }
+
+          $anchor = 'MakeSnapshotFileName('
+          $idx = $code.IndexOf("CSnapshot::$anchor")
+          $lineStart = $code.LastIndexOf("`n", $idx)
+          $prevLineStart = $code.LastIndexOf("`n", $lineStart - 1)
+          $code = $code.Insert($prevLineStart + 1, "`n$helper`n`n")
+          Set-Content -Path $path -Value $code -NoNewline
+
+      - name: Stamp version header
+        shell: cmd
+        run: |
+          if exist update_version.bat call update_version.bat
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build mpc-hc64.exe (Release x64)
+        shell: cmd
+        run: |
+          msbuild mpc-hc.sln /t:mpc-hc /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+
+      - name: Upload mpc-hc64.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpc-hc64-patched
+          path: bin/**/mpc-hc64.exe
+          if-no-files-found: error

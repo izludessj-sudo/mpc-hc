@@ -16,6 +16,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Install NASM
+        shell: cmd
+        run: |
+          choco install nasm -y --no-progress
+          echo C:\Program Files\NASM>>"%GITHUB_PATH%"
+
       - name: Patch MainFrm.cpp for media directory screenshots
         shell: pwsh
         run: |

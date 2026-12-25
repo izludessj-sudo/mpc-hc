@@ -19,14 +19,70 @@ jobs:
 
       - name: Install NASM
         shell: pwsh
-        run: choco install nasm -y --no-progress; "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: |
+          choco install nasm -y --no-progress
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v2
 
       - name: Patch Snapshot.cpp read sites
         shell: pwsh
-        run: python -c "import re; from pathlib import Path; sh=Path('src/mpc-hc/Snapshot.h').read_text('utf-8-sig'); mf=Path('src/mpc-hc/MainFrm.h').read_text('utf-8-sig'); p=Path('src/mpc-hc/Snapshot.cpp'); src=p.read_text('utf-8-sig'); pm=(re.search(r'CMainFrame\s*\*\s*(\w+)', sh) or re.search(r'CMainFrame\s*\*\s*(\w+)', src)); ptr=pm.group(1) if pm else 'AfxGetMainFrame()'; expr=(f'pMainFrame->{re.search(r\"CString\\s+(Get\\w*File\\w*Name)\\s*\\(\\s*\\)\", mf).group(1)}()' if re.search(r'CString\s+(Get\w*File\w*Name)\s*\(\s*\)', mf) else f'pMainFrame->{re.search(r\"\\b(m_str\\w*File\\w*)\\b\", mf).group(1)}'); L=src.splitlines(True); h=f'static CString GetSnapshotDirOrFallback(CMainFrame* pMainFrame, const CString& fallback) {{\n if (pMainFrame) {{\n  CString f = {expr};\n  if (!f.IsEmpty() && f.Find(L\"://\") < 0) {{\n   int s = max(f.ReverseFind(L\'\\\\\'), f.ReverseFind(L\'/\'));\n   if (s > 0) {{\n    CString d = f.Left(s);\n    DWORD a = GetFileAttributesW(d);\n    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return d;\n   }}\n  }}\n }}\n return fallback;\n}}\n\n'; T=(1074,1075,1134,1147,1205,1206); [(_ for _ in ()).throw(SystemExit(f'Line {n}: {L[n-1]!r}')) if 's.strSnapshotPath' not in L[n-1] else L.__setitem__(n-1, L[n-1].replace('s.strSnapshotPath', f'GetSnapshotDirOrFallback({ptr}, s.strSnapshotPath)')) for n in T]; i=max((k+1 for k,x in enumerate(L) if x.lstrip().startswith('#include')), default=0); L.insert(i, '\n'+h); p.write_text(''.join(L), 'utf-8-sig')"
+        run: |
+          @'
+          import re
+          from pathlib import Path
+
+          mf = Path("src/mpc-hc/MainFrm.h").read_text("utf-8-sig")
+          p = Path("src/mpc-hc/Snapshot.cpp")
+          src = p.read_text("utf-8-sig")
+
+          m_fn = re.search(r"CString\s+(Get\w*File\w*Name)\s*\(\s*\)", mf)
+          m_mem = re.search(r"\b(m_str\w*File\w*)\b", mf)
+          if m_fn:
+              expr = f"pMainFrame->{m_fn.group(1)}()"
+          elif m_mem:
+              expr = f"pMainFrame->{m_mem.group(1)}"
+          else:
+              raise SystemExit("Could not locate active filename getter or member in MainFrm.h")
+
+          helper = f"""
+          static CString GetSnapshotDirOrFallback(CMainFrame* pMainFrame, const CString& fallback) {{
+              if (pMainFrame) {{
+                  CString f = {expr};
+                  if (!f.IsEmpty() && f.Find(L"://") < 0) {{
+                      int s = (std::max)(f.ReverseFind(L'\\\\'), f.ReverseFind(L'/'));
+                      if (s > 0) {{
+                          CString d = f.Left(s);
+                          if (d.GetLength() == 2 && d[1] == L':') {{
+                              d += L'\\\\';
+                          }}
+                          DWORD a = GetFileAttributesW(d);
+                          if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {{
+                              return d;
+                          }}
+                      }}
+                  }}
+              }}
+              return fallback;
+          }}
+          """
+
+          lines = src.splitlines(True)
+          targets = (1074, 1075, 1134, 1147, 1205, 1206)
+          for n in targets:
+              if n > len(lines) or "s.strSnapshotPath" not in lines[n - 1]:
+                  raise SystemExit(f"Unexpected content at line {n}: {lines[n - 1] if n <= len(lines) else 'EOF'!r}")
+              lines[n - 1] = lines[n - 1].replace(
+                  "s.strSnapshotPath",
+                  "GetSnapshotDirOrFallback(AfxGetMainFrame(), s.strSnapshotPath)",
+              )
+
+          insert_at = max((k + 1 for k, x in enumerate(lines) if x.lstrip().startswith("#include")), default=0)
+          lines.insert(insert_at, helper + "\n")
+          p.write_text("".join(lines), "utf-8-sig")
+          print(f"Patched {len(targets)} sites using {expr}")
+          '@ | python -
 
       - name: Cache compiled static libraries
         uses: actions/cache@v4
@@ -41,9 +97,7 @@ jobs:
       - name: Build mpc-hc64.exe
         shell: cmd
         run: |
-          for /r src\thirdparty %%F in (*freetype*.vcxproj) do msbuild "%%F" /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
-          for /r src\thirdparty %%F in (*harfbuzz*.vcxproj) do msbuild "%%F" /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
-          msbuild src\mpc-hc\mpc-hc.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
+          msbuild mpc-hc.sln /t:mpc-hc /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal /clp:ErrorsOnly;Summary
 
       - name: Upload mpc-hc64.exe artifact
         uses: actions/upload-artifact@v4
@@ -51,4 +105,3 @@ jobs:
           name: mpc-hc64-save-next-to-video
           path: bin/**/mpc-hc64.exe
           if-no-files-found: error
-          

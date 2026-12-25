@@ -94,8 +94,9 @@ jobs:
 
       - name: Build mpc-hc64.exe
         shell: cmd
-        run: msbuild src\mpc-hc\mpc-hc.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
-
+        run: |
+          for /r src\thirdparty %%F in (*harfbuzz*.vcxproj) do msbuild "%%F" /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
+          msbuild src\mpc-hc\mpc-hc.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
       - name: Upload mpc-hc64.exe artifact
         uses: actions/upload-artifact@v4
         with:

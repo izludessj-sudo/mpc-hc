@@ -93,11 +93,16 @@ jobs:
           key: mpc-hc-libs-x64-${{ hashFiles('src/**/*.vcxproj', '.gitmodules') }}
           restore-keys: |
             mpc-hc-libs-x64-
-
-      - name: Build mpc-hc64.exe
+            
+      - name: Build mpc-hc (Release | x64)
         shell: cmd
-        run: |
-          msbuild mpc-hc.sln /t:mpc-hc /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal /clp:ErrorsOnly;Summary
+        run: >
+          msbuild src\mpc-hc\mpc-hc.vcxproj
+          /t:Build
+          /p:Configuration=Release
+          /p:Platform=x64
+          /p:SolutionDir="%CD%\\"
+          /m /nologo /v:minimal /clp:ErrorsOnly;Summary
 
       - name: Upload mpc-hc64.exe artifact
         uses: actions/upload-artifact@v4

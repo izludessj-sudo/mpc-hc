@@ -143,7 +143,7 @@ jobs:
       - name: Build mpc-hc64.exe (Release x64)
         shell: cmd
         run: |
-          msbuild mpc-hc.sln /t:mpc-hc /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+          msbuild mpc-hc.sln /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
 
       - name: Upload mpc-hc64.exe
         uses: actions/upload-artifact@v4

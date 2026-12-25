@@ -81,9 +81,19 @@ jobs:
           path.write_text("".join(lines), encoding="utf-8-sig")
           '@ | python -
 
+      - name: Cache compiled static libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            bin/lib/Release_x64
+            bin/obj/Release_x64
+          key: mpc-hc-libs-x64-${{ hashFiles('src/**/*.vcxproj', '.gitmodules') }}
+          restore-keys: |
+            mpc-hc-libs-x64-
+
       - name: Build mpc-hc64.exe
         shell: cmd
-        run: msbuild src\mpc-hc\mpc-hc.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal
+        run: msbuild src\mpc-hc\mpc-hc.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="%CD%\\" /m /nologo /v:minimal /clp:ErrorsOnly;Summary
 
       - name: Upload mpc-hc64.exe artifact
         uses: actions/upload-artifact@v4

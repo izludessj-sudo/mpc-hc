@@ -28,7 +28,7 @@ jobs:
           $file = "src/mpc-hc/Snapshot.cpp"
           $text = [System.IO.File]::ReadAllText($file)
           $helper = @'
-          static CString MpcCustomMediaOrSnapshotDir(const CString& curFile, const CString& fallback)
+          static CString MpcCustomMediaOrSnapshotDir(CString curFile, const CString& fallback)
           {
               if (!curFile.IsEmpty() && !PathUtils::IsURL(curFile)) {
                   int sep = std::max(curFile.ReverseFind(_T('\\')),
